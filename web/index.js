@@ -22,6 +22,11 @@ import Customization from "./db/models/Customizations.js";
 import Charge from "./db/models/Charges.js";
 import { json_style_data } from "./frontend/Static/General_settings.js";
 import ProductDiscount from "./db/models/Discounts.js";
+import {
+  migrateStoredOfflineSessions,
+  prepareOfflineAccessToken,
+  refreshOfflineAccessToken,
+} from "./auth/expiring-offline-tokens.js";
 
 const PORT = parseInt(
   process.env.BACKEND_PORT || process.env.PORT || "3000",
@@ -36,11 +41,39 @@ const STATIC_PATH =
 
 const app = express();
 
+// Canonical app host — must match application_url in shopify.app.toml and Partner Dashboard.
+// Redirect any non-canonical host (e.g. lmautomatedseo) so the app always runs on one origin.
+// This prevents postMessage "target origin does not match recipient" and "shopify-reload must be same-origin" errors.
+const CANONICAL_HOST = process.env.HOST_NAME || "nodejs.luckimediadevelopment.com";
+const canonicalHostname = CANONICAL_HOST.replace(/^https?:\/\//, "").split("/")[0];
+app.use((req, res, next) => {
+  const host = (req.get("host") || "").split(":")[0];
+  if (!host || host === canonicalHostname) return next();
+  // Only redirect same-domain alternate hosts (e.g. lmautomatedseo.luckimediadevelopment.com -> nodejs...)
+  if (host.endsWith("luckimediadevelopment.com")) {
+    const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+    const url = `${proto}://${canonicalHostname}${req.originalUrl || req.url}`;
+    return res.redirect(302, url);
+  }
+  next();
+});
+
 // Set up Shopify authentication and webhook handling
 app.get(shopify.config.auth.path, shopify.auth.begin());
 app.get(
   shopify.config.auth.callbackPath,
   shopify.auth.callback(),
+  async (req, res, next) => {
+    const session = res.locals.shopify?.session;
+    if (session && !session.isOnline && session.shop) {
+      try {
+        await prepareOfflineAccessToken(session.shop);
+      } catch (error) {
+        console.error(`Offline token migration failed for ${session.shop}: ${error.message}`);
+      }
+    }
+    next();
+  },
   shopify.redirectToShopifyOrAppRoot()
 );
 
@@ -107,7 +140,11 @@ app.use("/", countRoute);
 // If you are adding routes outside of the /api path, remember to
 // also add a proxy rule for them in web/frontend/vite.config.js
 
-app.use("/api/*", shopify.validateAuthenticatedSession());
+app.use(
+  "/api/*",
+  refreshOfflineAccessToken(shopify),
+  shopify.validateAuthenticatedSession()
+);
 
 // Enable CORS only for specific routes
 app.use("/api/*", cors());
@@ -633,7 +670,7 @@ async function SaveInitCustomizationSettings(shop) {
 app.use(shopify.cspHeaders());
 app.use(serveStatic(STATIC_PATH, { index: false }));
 
-app.use("/*", shopify.ensureInstalledOnShop(), async (_req, res, _next) => {
+app.use("/*", refreshOfflineAccessToken(shopify), shopify.ensureInstalledOnShop(), async (_req, res, _next) => {
   // Assuming that `res.locals.shopify.session` contains the shop information
   const shopName = _req.query.shop;
   console.log("Shop Name:", shopName);
@@ -647,7 +684,11 @@ app.use("/*", shopify.ensureInstalledOnShop(), async (_req, res, _next) => {
 
 if (PORT && databaseUrl && databaseName) {
   app.listen(Number(PORT), () => {
-    connectDB();
+    connectDB()
+      .then(() => migrateStoredOfflineSessions())
+      .catch((error) => {
+        console.error(`Offline token migration failed: ${error.message}`);
+      });
     console.log(`Express server is Started at ${PORT}`);
   });
 }

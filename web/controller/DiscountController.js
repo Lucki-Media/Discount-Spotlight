@@ -1,6 +1,6 @@
 import Discounts from "../db/models/Discounts.js";
-import ShopifySessions from "../db/models/ShopifySessions.js";
 import axios from "axios";
+import { prepareOfflineAccessToken } from "../auth/expiring-offline-tokens.js";
 
 const getDiscountsDetails = async (request, response) => {
   const { shop, accessToken } = request.body;
@@ -99,14 +99,12 @@ const getDiscountForProduct = async (request, response) => {
       });
     }
 
-    // Fetch shopify session data
-    const shopifySession = await ShopifySessions.findOne({ shop });
-
-    if (!shopifySession) {
-      return response.status(404).json({
-        status: 404,
+    const accessToken = await prepareOfflineAccessToken(shop);
+    if (!accessToken) {
+      return response.status(401).json({
+        status: 401,
         success: false,
-        error: "Shopify session not found",
+        error: "Shop needs to open the app to refresh access",
       });
     }
 
@@ -117,7 +115,6 @@ const getDiscountForProduct = async (request, response) => {
 
     if (fetchProductData) {
       const promises = fetchProductData.discounts.map(async (discountID) => {
-        const accessToken = shopifySession.accessToken;
         const discountApiUrl = `https://${shop}/admin/api/2023-10/price_rules/${discountID}.json`;
 
         const discountResponse = await axios.get(discountApiUrl, {

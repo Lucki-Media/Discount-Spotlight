@@ -28,3 +28,12 @@ api_version = "2024-01"
 
 [pos]
 embedded = false
+
+[network_access]
+# Storefront theme extension fetches the app API and loads Google Fonts.
+# https://shopify.dev/docs/apps/build/security/storefront/declare-network-access
+allowed_sources = [
+  "https://nodejs.luckimediadevelopment.com",
+  "https://fonts.googleapis.com",
+  "https://fonts.gstatic.com",
+]

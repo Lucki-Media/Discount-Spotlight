@@ -5,6 +5,7 @@
   "proxy": "https://nodejs.luckimediadevelopment.com/",
   "license": "UNLICENSED",
   "scripts": {
+    "start": "node web/index.js",
     "shopify": "shopify",
     "build": "shopify app build",
     "dev": "shopify app dev",

@@ -19,6 +19,18 @@ const ShopifySessionsSchema = new mongoose.Schema(
     accessToken: {
       type: String,
     },
+    refreshToken: {
+      type: String,
+    },
+    expires: {
+      type: Date,
+    },
+    refreshTokenExpires: {
+      type: Date,
+    },
+    expiringTokenMigrationFailedAt: {
+      type: Date,
+    },
   },
   { timestamps: true }
 );
